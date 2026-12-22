@@ -1,5 +1,5 @@
 import { CornerUpLeft, Pause, Play, SmilePlus, Trash2 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ChatMessage } from '../types/chat';
 import { formatDuration, formatTime, getInitials } from '../utils/avatar';
 
@@ -26,7 +26,30 @@ export function MessageItem({
 }: MessageItemProps) {
   const [showPicker, setShowPicker] = useState(false);
   const [playing, setPlaying] = useState(false);
+  const [progress, setProgress] = useState(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+
+    const onTime = () => {
+      if (audio.duration && Number.isFinite(audio.duration)) {
+        setProgress(audio.currentTime / audio.duration);
+      }
+    };
+    const onEnded = () => {
+      setPlaying(false);
+      setProgress(0);
+    };
+
+    audio.addEventListener('timeupdate', onTime);
+    audio.addEventListener('ended', onEnded);
+    return () => {
+      audio.removeEventListener('timeupdate', onTime);
+      audio.removeEventListener('ended', onEnded);
+    };
+  }, [message.mediaURL]);
 
   function toggleAudio() {
     if (!audioRef.current) return;
@@ -43,6 +66,31 @@ export function MessageItem({
     ([, uids]) => uids.length > 0
   );
 
+  if (message.deleted) {
+    return (
+      <div
+        className={`group flex gap-3 px-2 py-1.5 rounded-xl ${isOwn ? 'flex-row-reverse' : ''}`}
+      >
+        <div className="shrink-0 mt-0.5 opacity-40">
+          <div
+            className={`h-9 w-9 rounded-full ${message.authorAvatarColor} flex items-center justify-center text-xs font-bold text-white`}
+          >
+            {getInitials(message.authorName)}
+          </div>
+        </div>
+        <div className={`flex flex-col max-w-[78%] sm:max-w-[68%] ${isOwn ? 'items-end' : 'items-start'}`}>
+          <div className={`flex items-baseline gap-2 mb-1 ${isOwn ? 'flex-row-reverse' : ''}`}>
+            <span className="text-xs font-semibold text-slate-500">{message.authorName}</span>
+            <span className="text-[11px] text-slate-600">{formatTime(message.createdAt)}</span>
+          </div>
+          <div className="rounded-2xl px-3.5 py-2.5 text-sm italic text-slate-500 border border-dashed border-slate-700/60 bg-slate-900/40">
+            Message deleted
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       className={`group flex gap-3 px-2 py-1.5 rounded-xl hover:bg-slate-900/50 transition ${
@@ -54,12 +102,13 @@ export function MessageItem({
         {message.authorPhotoURL ? (
           <img
             src={message.authorPhotoURL}
-            alt={message.authorName}
+            alt=""
             className="h-9 w-9 rounded-full object-cover"
           />
         ) : (
           <div
             className={`h-9 w-9 rounded-full ${message.authorAvatarColor} flex items-center justify-center text-xs font-bold text-white shadow-sm`}
+            aria-hidden
           >
             {getInitials(message.authorName)}
           </div>
@@ -98,11 +147,13 @@ export function MessageItem({
               type="button"
               onClick={() => onPreviewImage(message.mediaURL!)}
               className="block mb-1.5 overflow-hidden rounded-xl cursor-zoom-in"
+              aria-label="Open image full screen"
             >
               <img
                 src={message.mediaURL}
                 alt="Shared attachment"
                 className="max-h-64 w-auto rounded-xl object-cover hover:opacity-95 transition"
+                loading="lazy"
               />
             </button>
           )}
@@ -122,21 +173,15 @@ export function MessageItem({
               <div className="flex-1">
                 <div className="h-1.5 rounded-full bg-black/25 overflow-hidden">
                   <div
-                    className={`h-full rounded-full ${playing ? 'w-full transition-all duration-1000' : 'w-1/3'} ${
-                      isOwn ? 'bg-white' : 'bg-indigo-400'
-                    }`}
+                    className={`h-full rounded-full ${isOwn ? 'bg-white' : 'bg-indigo-400'}`}
+                    style={{ width: `${Math.max(4, progress * 100)}%` }}
                   />
                 </div>
                 <span className="text-[11px] opacity-80 mt-1 block">
                   Voice note {message.mediaDurationSec ? `· ${formatDuration(message.mediaDurationSec)}` : ''}
                 </span>
               </div>
-              <audio
-                ref={audioRef}
-                src={message.mediaURL}
-                onEnded={() => setPlaying(false)}
-                className="hidden"
-              />
+              <audio ref={audioRef} src={message.mediaURL} preload="metadata" className="hidden" />
             </div>
           )}
 
@@ -160,6 +205,7 @@ export function MessageItem({
                       ? 'bg-indigo-500/20 border-indigo-400/50 text-indigo-200'
                       : 'bg-slate-800/80 border-slate-700/70 text-slate-300 hover:bg-slate-800'
                   }`}
+                  aria-pressed={reacted}
                 >
                   <span>{emoji}</span>
                   <span className="font-medium text-[11px]">{uids.length}</span>
@@ -180,6 +226,7 @@ export function MessageItem({
             onClick={() => setShowPicker((prev) => !prev)}
             className="p-1 rounded-md text-slate-400 hover:text-slate-100 hover:bg-slate-800 cursor-pointer"
             title="Add reaction"
+            aria-label="Add reaction"
           >
             <SmilePlus className="w-3.5 h-3.5" />
           </button>
@@ -188,6 +235,7 @@ export function MessageItem({
             onClick={() => onReply(message)}
             className="p-1 rounded-md text-slate-400 hover:text-slate-100 hover:bg-slate-800 cursor-pointer"
             title="Reply"
+            aria-label="Reply"
           >
             <CornerUpLeft className="w-3.5 h-3.5" />
           </button>
@@ -197,6 +245,7 @@ export function MessageItem({
               onClick={() => onDelete(message.id)}
               className="p-1 rounded-md text-slate-400 hover:text-rose-400 hover:bg-slate-800 cursor-pointer"
               title="Delete message"
+              aria-label="Delete message"
             >
               <Trash2 className="w-3.5 h-3.5" />
             </button>
@@ -207,6 +256,8 @@ export function MessageItem({
               className={`absolute bottom-7 z-20 flex items-center gap-1 rounded-full border border-slate-700 bg-slate-900 px-2 py-1 shadow-xl ${
                 isOwn ? 'right-0' : 'left-0'
               }`}
+              role="listbox"
+              aria-label="Emoji reactions"
             >
               {QUICK_EMOJIS.map((emoji) => (
                 <button
@@ -217,6 +268,8 @@ export function MessageItem({
                     setShowPicker(false);
                   }}
                   className="hover:scale-125 transition text-sm px-1 cursor-pointer"
+                  role="option"
+                  aria-label={`React with ${emoji}`}
                 >
                   {emoji}
                 </button>

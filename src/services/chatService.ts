@@ -1,7 +1,6 @@
 import {
   addDoc,
   collection,
-  deleteDoc,
   doc,
   limit,
   onSnapshot,
@@ -138,6 +137,26 @@ function writeDemoUsers(users: ChatUser[]) {
   demoListeners.users.forEach((cb) => cb(users));
 }
 
+function mapMessageDoc(id: string, data: Record<string, unknown>): ChatMessage {
+  return {
+    id,
+    roomId: 'global',
+    uid: String(data.uid ?? ''),
+    authorName: String(data.authorName ?? 'Anonymous'),
+    authorAvatarColor: String(data.authorAvatarColor ?? 'bg-indigo-500'),
+    authorPhotoURL: (data.authorPhotoURL as string | null) ?? null,
+    type: (data.type as MessageType) ?? 'text',
+    text: String(data.text ?? ''),
+    mediaURL: (data.mediaURL as string | null) ?? null,
+    mediaDurationSec: (data.mediaDurationSec as number | null) ?? null,
+    replyTo: (data.replyTo as ChatMessage['replyTo']) ?? null,
+    reactions: (data.reactions as Record<string, string[]>) ?? {},
+    createdAt: tsToMillis(data.createdAt),
+    editedAt: data.editedAt ? tsToMillis(data.editedAt) : null,
+    deleted: Boolean(data.deleted),
+  };
+}
+
 // --- Public Chat Service API ---
 
 export async function upsertUserPresence(user: ChatUser): Promise<void> {
@@ -247,35 +266,22 @@ export function subscribeToGlobalMessages(
   );
 
   return onSnapshot(q, (snap) => {
-    const msgs: ChatMessage[] = snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        id: d.id,
-        roomId: 'global',
-        uid: data.uid,
-        authorName: data.authorName ?? 'Anonymous',
-        authorAvatarColor: data.authorAvatarColor ?? 'bg-indigo-500',
-        authorPhotoURL: data.authorPhotoURL ?? null,
-        type: (data.type as MessageType) ?? 'text',
-        text: data.text ?? '',
-        mediaURL: data.mediaURL ?? null,
-        mediaDurationSec: data.mediaDurationSec ?? null,
-        replyTo: data.replyTo ?? null,
-        reactions: (data.reactions as Record<string, string[]>) ?? {},
-        createdAt: tsToMillis(data.createdAt),
-        editedAt: data.editedAt ? tsToMillis(data.editedAt) : null,
-        deleted: Boolean(data.deleted),
-      };
-    });
+    const msgs: ChatMessage[] = snap.docs.map((d) => mapMessageDoc(d.id, d.data()));
     callback(msgs);
   });
 }
+
+const MAX_MEDIA_BYTES = 10 * 1024 * 1024;
 
 export async function uploadMediaFile(
   uid: string,
   file: Blob,
   ext: string
 ): Promise<string> {
+  if (file.size > MAX_MEDIA_BYTES) {
+    throw new Error('File is too large (max 10 MB).');
+  }
+
   if (!isFirebaseConfigured || !storage) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -380,13 +386,25 @@ export async function toggleMessageReaction(
   });
 }
 
+/** Soft-delete: mark as deleted so the room stays consistent for everyone. */
 export async function deleteOwnMessage(messageId: string): Promise<void> {
   if (!isFirebaseConfigured || !db) {
-    const msgs = readDemoMessages().filter((m) => m.id !== messageId);
+    const msgs = readDemoMessages().map((m) =>
+      m.id === messageId
+        ? { ...m, deleted: true, text: '', mediaURL: null, reactions: {} }
+        : m
+    );
     writeDemoMessages(msgs);
     return;
   }
-  await deleteDoc(doc(db, 'messages', messageId));
+
+  await updateDoc(doc(db, 'messages', messageId), {
+    deleted: true,
+    text: '',
+    mediaURL: null,
+    reactions: {},
+    editedAt: serverTimestamp(),
+  });
 }
 
 export async function requestPushNotifications(uid: string): Promise<NotificationPermission> {
